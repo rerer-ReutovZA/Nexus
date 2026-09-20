@@ -1,10 +1,19 @@
 import { spawn, spawnSync, ChildProcess } from 'child_process'
-import { existsSync, readdirSync, readFileSync, mkdirSync, rmSync, writeFileSync, renameSync, copyFileSync } from 'fs'
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+  renameSync,
+  copyFileSync
+} from 'fs'
 import path from 'path'
 import AdmZip from 'adm-zip'
 import { BrowserWindow } from 'electron'
 import { zapretBundleDir, zapretRuntimeDir, resourcesDir } from '../utils/dirs'
-import { getAppConfig } from '../config'
+import { getAppConfig, patchAppConfig } from '../config'
 import { pluginManager } from './plugin-manager'
 
 export interface StrategyDescriptor {
@@ -12,6 +21,34 @@ export interface StrategyDescriptor {
   title: string
   description: string
 }
+
+// Far Cry 6 authenticates through Ubisoft Connect on HTTPS and then opens
+// high TCP/UDP game ports. The normal hostlists do not include Ubisoft, so
+// the game-filter alone cannot catch the launch/authentication traffic.
+const FARCRY6_HOSTS = [
+  'ubisoft.com',
+  'ubi.com',
+  'ubisoftconnect.com',
+  'uplay.com',
+  'account.ubisoft.com',
+  'connect.ubisoft.com',
+  'connect.cdn.ubisoft.com',
+  'dmx.upc.ubisoft.com',
+  'channel-service.upc.ubi.com',
+  'public-ubiservices.ubi.com',
+  'public-ws-ubiservices.ubi.com',
+  'ubiservices.cdn.ubi.com',
+  'static3.cdn.ubi.com',
+  'uplaypc-s-ubisoft.cdn.ubi.com',
+  'ubistatic2-a.akamaihd.net',
+  'ubisoft-avatars.akamaized.net',
+  'files.cdn.ubisoft.com',
+  'overlay.cdn.ubisoft.com',
+  'wallet.ecom.ubi.com'
+]
+
+const FARCRY6_HOSTS_BEGIN = '# Nexus Far Cry 6 DNS BEGIN'
+const FARCRY6_HOSTS_END = '# Nexus Far Cry 6 DNS END'
 
 let child: ChildProcess | null = null
 let status: CoreStatus = { state: 'stopped' }
@@ -58,9 +95,14 @@ export function listStrategies(): StrategyDescriptor[] {
       const head = readFileSync(full, 'utf-8').split(/\r?\n/).slice(0, 10)
       for (const line of head) {
         const m = line.match(/^\s*(?:::|REM)\s*(.+)$/i)
-        if (m) { description = m[1].trim(); break }
+        if (m) {
+          description = m[1].trim()
+          break
+        }
       }
-    } catch { /* noop */ }
+    } catch {
+      /* noop */
+    }
     out.push({
       file: f,
       title: f.replace(/\.bat$/i, ''),
@@ -68,6 +110,149 @@ export function listStrategies(): StrategyDescriptor[] {
     })
   }
   return out.sort((a, b) => a.title.localeCompare(b.title))
+}
+
+function updateFarCry6ZapretLists(): void {
+  const listsDir = path.join(zapretBundleDir(), 'lists')
+  if (!existsSync(listsDir)) mkdirSync(listsDir, { recursive: true })
+  const generalPath = path.join(listsDir, 'list-general-user.txt')
+  const excludePath = path.join(listsDir, 'list-exclude-user.txt')
+  const hostSet = new Set(FARCRY6_HOSTS)
+
+  const readList = (file: string): string[] => {
+    try {
+      return existsSync(file)
+        ? readFileSync(file, 'utf-8')
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+        : []
+    } catch {
+      // The normal Zapret startup will surface a permissions error if the
+      // bundle is not writable; keep the profile itself usable in that case.
+      return []
+    }
+  }
+
+  // Remove the previous profile entries from the target list. They must be
+  // excluded from desync, otherwise the launcher TLS/Demux handshake is
+  // modified before Ubisoft can establish its service channel.
+  const general = readList(generalPath).filter((line) => !hostSet.has(line.toLowerCase()))
+  const excluded = [...new Set([...readList(excludePath), ...FARCRY6_HOSTS])]
+  writeFileSync(generalPath, `${general.join('\n')}${general.length ? '\n' : ''}`, 'utf-8')
+  writeFileSync(excludePath, `${excluded.join('\n')}\n`, 'utf-8')
+}
+
+interface DohAnswer {
+  type?: number
+  data?: string
+}
+
+interface DohResponse {
+  Answer?: DohAnswer[]
+}
+
+async function resolveDoh(host: string): Promise<string[]> {
+  const providers = [
+    `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=A`,
+    `https://dns.google/resolve?name=${encodeURIComponent(host)}&type=A`
+  ]
+  for (const url of providers) {
+    try {
+      const response = await fetch(url, { headers: { accept: 'application/dns-json' } })
+      if (!response.ok) continue
+      const payload = (await response.json()) as DohResponse
+      const ips = (payload.Answer ?? [])
+        .filter((answer) => answer.type === 1 && typeof answer.data === 'string')
+        .map((answer) => answer.data!.trim())
+        .filter((ip) => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip))
+      if (ips.length) return [...new Set(ips)]
+    } catch {
+      // Try the second provider before surfacing an actionable error.
+    }
+  }
+  return []
+}
+
+async function refreshFarCry6Dns(): Promise<number> {
+  if (process.platform !== 'win32') return 0
+  const resolved = new Map<string, string[]>()
+  for (const host of FARCRY6_HOSTS) {
+    const ips = await resolveDoh(host)
+    if (ips.length) resolved.set(host, ips)
+  }
+  const endpointIps = resolved.get('public-ubiservices.ubi.com') ?? []
+  if (!endpointIps.length) {
+    throw new Error('DoH не вернул адрес Ubisoft Connect (public-ubiservices.ubi.com)')
+  }
+
+  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
+  const hostsPath = path.join(systemRoot, 'System32', 'drivers', 'etc', 'hosts')
+  let current = readFileSync(hostsPath, 'utf-8')
+  const retained: string[] = []
+  let inside = false
+  for (const line of current.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (trimmed === FARCRY6_HOSTS_BEGIN) {
+      inside = true
+      continue
+    }
+    if (trimmed === FARCRY6_HOSTS_END) {
+      inside = false
+      continue
+    }
+    if (!inside) retained.push(line)
+  }
+
+  const block = [FARCRY6_HOSTS_BEGIN]
+  for (const [host, ips] of resolved) {
+    for (const ip of ips) block.push(`${ip} ${host}`)
+  }
+  block.push(FARCRY6_HOSTS_END)
+  current = `${retained.join('\r\n').trimEnd()}\r\n\r\n${block.join('\r\n')}\r\n`
+  writeFileSync(hostsPath, current, 'utf-8')
+  spawnSync('ipconfig.exe', ['/flushdns'], { windowsHide: true, stdio: 'ignore' })
+  return [...resolved.values()].reduce((sum, ips) => sum + ips.length, 0)
+}
+
+/**
+ * Apply the conservative Far Cry 6 online preset and start/restart Zapret.
+ * The selected strategy is preserved; if the user has not chosen one yet,
+ * prefer the broad ALT strategy and fall back to the first available file.
+ */
+export async function enableFarCry6(): Promise<{
+  strategy: string
+  restarted: boolean
+  dnsRecords: number
+}> {
+  const cfg = await getAppConfig()
+  const strategies = listStrategies()
+  const preferred = strategies.find((s) => /^general \(ALT\)\.bat$/i.test(s.file))
+  const active = cfg.zapret?.activeStrategy
+  const strategy =
+    (active && strategies.some((s) => s.file === active) ? active : undefined) ??
+    preferred?.file ??
+    strategies[0]?.file
+
+  if (!strategy) {
+    throw new Error('Сборка Zapret или стратегии не найдены')
+  }
+
+  updateFarCry6ZapretLists()
+  const dnsRecords = await refreshFarCry6Dns()
+  await patchAppConfig({
+    zapret: {
+      ...(cfg.zapret as ZapretConfig),
+      activeStrategy: strategy,
+      gameFilter: 'all',
+      ipsetMode: 'any'
+    }
+  })
+
+  const wasRunning = status.state === 'running' || status.state === 'starting'
+  if (wasRunning) await restartZapret()
+  else await startZapret()
+  return { strategy, restarted: wasRunning, dnsRecords }
 }
 
 export async function installZapretBundle(
@@ -80,16 +265,28 @@ export async function installZapretBundle(
   // Stop a running winws.exe before touching the bundle directory; locked
   // files on Windows would otherwise make rmSync fail with EBUSY.
   if (status.state === 'running' || status.state === 'starting') {
-    try { await stopZapret() } catch { /* best-effort */ }
+    try {
+      await stopZapret()
+    } catch {
+      /* best-effort */
+    }
   }
 
   // FORCE KILL any orphan winws.exe to release DLL locks (cygwin1.dll etc)
   if (process.platform === 'win32') {
     spawnSync('taskkill.exe', ['/F', '/IM', 'winws.exe', '/T'], { windowsHide: true })
-    
+
     for (const name of WINDIVERT_SERVICE_NAMES) {
-      try { spawnSync('sc.exe', ['stop', name], { windowsHide: true, timeout: 3000 }) } catch { /* noop */ }
-      try { spawnSync('sc.exe', ['delete', name], { windowsHide: true, timeout: 3000 }) } catch { /* noop */ }
+      try {
+        spawnSync('sc.exe', ['stop', name], { windowsHide: true, timeout: 3000 })
+      } catch {
+        /* noop */
+      }
+      try {
+        spawnSync('sc.exe', ['delete', name], { windowsHide: true, timeout: 3000 })
+      } catch {
+        /* noop */
+      }
     }
     detectedWinDivertSvc = null
     // Give Windows a moment to actually close file handles
@@ -167,7 +364,9 @@ export async function installZapretBundle(
       const before = readFileSync(full, 'utf-8')
       const after = before.replace(startWrapperRe, '')
       if (after !== before) writeFileSync(full, after, 'utf-8')
-    } catch { /* best-effort patch — bad encoding etc. */ }
+    } catch {
+      /* best-effort patch — bad encoding etc. */
+    }
   }
 
   // Try to infer the upstream release version from the archive's top-level
@@ -192,7 +391,10 @@ export async function installZapretBundle(
 let opLock: Promise<void> = Promise.resolve()
 function withLock<T>(fn: () => Promise<T>): Promise<T> {
   const next = opLock.then(fn, fn)
-  opLock = next.then(() => undefined, () => undefined)
+  opLock = next.then(
+    () => undefined,
+    () => undefined
+  )
   return next
 }
 
@@ -233,18 +435,31 @@ interface ScQueryResult {
 
 /** Run `sc query` + `sc qc` for a single service name. */
 function scQueryOne(name: string): ScQueryResult {
-  const q = spawnSync('sc.exe', ['query', name], { windowsHide: true, timeout: 2000, encoding: 'utf8' })
+  const q = spawnSync('sc.exe', ['query', name], {
+    windowsHide: true,
+    timeout: 2000,
+    encoding: 'utf8'
+  })
   if (q.status !== 0 || !q.stdout) return { exists: false, state: 'unknown', binaryPath: null }
   const stateMatch = q.stdout.match(/STATE\s*:\s*\d+\s+(\w+)/i)
   const stateRaw = (stateMatch?.[1] ?? '').toLowerCase()
   const state: ScQueryResult['state'] =
-    stateRaw === 'running' ? 'running' :
-    stateRaw === 'stopped' ? 'stopped' :
-    stateRaw === 'start_pending' ? 'start_pending' :
-    stateRaw === 'stop_pending' ? 'stop_pending' : 'unknown'
+    stateRaw === 'running'
+      ? 'running'
+      : stateRaw === 'stopped'
+        ? 'stopped'
+        : stateRaw === 'start_pending'
+          ? 'start_pending'
+          : stateRaw === 'stop_pending'
+            ? 'stop_pending'
+            : 'unknown'
   // `sc qc` exposes BINARY_PATH_NAME — needed so we can detect a stale
   // registration pointing at a previous install directory.
-  const qc = spawnSync('sc.exe', ['qc', name], { windowsHide: true, timeout: 2000, encoding: 'utf8' })
+  const qc = spawnSync('sc.exe', ['qc', name], {
+    windowsHide: true,
+    timeout: 2000,
+    encoding: 'utf8'
+  })
   const pathMatch = qc.stdout?.match(/BINARY_PATH_NAME\s*:\s*(.+)$/im)
   return {
     exists: true,
@@ -321,7 +536,11 @@ export function ensureWinDivertReady(): void {
   // driver is live BEFORE winws.exe tries to use it.
   if (svc.info.state !== 'running') {
     log('info', `starting WinDivert service (${svc.name}, was ${svc.info.state})`)
-    const r = spawnSync('sc.exe', ['start', svc.name], { windowsHide: true, timeout: 5000, encoding: 'utf8' })
+    const r = spawnSync('sc.exe', ['start', svc.name], {
+      windowsHide: true,
+      timeout: 5000,
+      encoding: 'utf8'
+    })
     if (r.status !== 0) {
       // 1056 = service already running — benign race; anything else is a
       // hard failure worth surfacing.
@@ -338,7 +557,9 @@ export function isWinwsRunning(): Promise<boolean> {
   return new Promise((resolve) => {
     const p = spawn('tasklist.exe', ['/FI', 'IMAGENAME eq winws.exe', '/NH'], { windowsHide: true })
     let out = ''
-    p.stdout?.on('data', (b) => { out += b.toString() })
+    p.stdout?.on('data', (b) => {
+      out += b.toString()
+    })
     p.on('exit', () => resolve(/winws\.exe/i.test(out)))
     p.on('error', () => resolve(false))
   })
@@ -371,7 +592,9 @@ function ingestWinwsLine(raw: string): void {
   // Hard failures we want to surface to the user instead of leaving
   // the UI sitting on "starting" until the 7-second timeout expires.
   if (
-    /windivert.*failed|windivertopen.*failed|driver.*not.*loaded|access\s+is\s+denied|requires.*admin/i.test(raw)
+    /windivert.*failed|windivertopen.*failed|driver.*not.*loaded|access\s+is\s+denied|requires.*admin/i.test(
+      raw
+    )
   ) {
     winwsHealth = 'failed'
     winwsLastError = raw.trim()
@@ -403,7 +626,9 @@ function ensureZapretFilters(z: ZapretConfig): void {
         if (content.trim() !== '203.0.113.113/32' && content.trim() !== '') {
           writeFileSync(backupFile, content, 'utf-8')
         }
-      } catch { /* noop */ }
+      } catch {
+        /* noop */
+      }
     }
     writeFileSync(listFile, '203.0.113.113/32\n', 'utf-8')
   } else if (z.ipsetMode === 'any') {
@@ -413,7 +638,9 @@ function ensureZapretFilters(z: ZapretConfig): void {
         if (content.trim() !== '203.0.113.113/32' && content.trim() !== '') {
           writeFileSync(backupFile, content, 'utf-8')
         }
-      } catch { /* noop */ }
+      } catch {
+        /* noop */
+      }
     }
     writeFileSync(listFile, '', 'utf-8')
   } else if (z.ipsetMode === 'loaded') {
@@ -501,7 +728,7 @@ async function startZapretImpl(): Promise<void> {
 
   const deadline = Date.now() + 7000
   while (Date.now() < deadline) {
-    if (!child) return   // cmd already died — exit handler will set error
+    if (!child) return // cmd already died — exit handler will set error
 
     if (winwsHealth === 'failed') {
       log('error', `winws.exe reported a fatal error: ${winwsLastError ?? '(no detail)'}`)
@@ -516,7 +743,7 @@ async function startZapretImpl(): Promise<void> {
       return
     }
 
-    if (winwsHealth === 'capturing' && await isWinwsRunning()) {
+    if (winwsHealth === 'capturing' && (await isWinwsRunning())) {
       setStatus({ state: 'running', pid: child.pid })
       log('info', `winws.exe is capturing (${Date.now() - (status.startedAt ?? Date.now())}ms)`)
       return
@@ -525,7 +752,7 @@ async function startZapretImpl(): Promise<void> {
     await new Promise((r) => setTimeout(r, 100))
   }
 
-  if (await isWinwsRunning() && child) {
+  if ((await isWinwsRunning()) && child) {
     setStatus({ state: 'running', pid: child.pid })
     log('warn', 'winws.exe is up but no health signal seen in 7s — assuming OK')
     return
@@ -549,7 +776,9 @@ async function stopZapretImpl(): Promise<void> {
   // Kill the launcher cmd tree too (in case it's still alive waiting).
   if (child?.pid) {
     await new Promise<void>((resolve) => {
-      const p = spawn('taskkill.exe', ['/F', '/T', '/PID', String(child!.pid)], { windowsHide: true })
+      const p = spawn('taskkill.exe', ['/F', '/T', '/PID', String(child!.pid)], {
+        windowsHide: true
+      })
       p.on('exit', () => resolve())
       p.on('error', () => resolve())
     })

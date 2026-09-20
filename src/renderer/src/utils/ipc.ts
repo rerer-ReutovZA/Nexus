@@ -75,6 +75,11 @@ export const zapretListStrategies = (): Promise<
 export const zapretStart = (): Promise<void> => invoke('zapret:start')
 export const zapretStop = (): Promise<void> => invoke('zapret:stop')
 export const zapretRestart = (): Promise<void> => invoke('zapret:restart')
+export const zapretEnableFarCry6 = (): Promise<{
+  strategy: string
+  restarted: boolean
+  dnsRecords: number
+}> => invoke('zapret:enableFarCry6')
 export const zapretInstallBundle = (bytes: Uint8Array): Promise<{ strategies: number }> =>
   invoke('zapret:installBundle', bytes)
 

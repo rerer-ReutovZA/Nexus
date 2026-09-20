@@ -7,6 +7,7 @@ import {
   startZapret,
   stopZapret,
   restartZapret,
+  enableFarCry6,
   listStrategies,
   installZapretBundle
 } from '../core/zapret'
@@ -334,6 +335,10 @@ export function registerIpcMainHandlers(): void {
   ipcMain.handle(
     'zapret:restart',
     h(() => restartZapret())
+  )
+  ipcMain.handle(
+    'zapret:enableFarCry6',
+    h(() => enableFarCry6())
   )
   ipcMain.handle(
     'zapret:installBundle',
