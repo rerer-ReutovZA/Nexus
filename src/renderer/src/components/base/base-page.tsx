@@ -1,11 +1,26 @@
 import { Button } from '@renderer/components/ui/button'
 import { platform } from '@renderer/utils/init'
 import WindowControls from '@renderer/components/window-controls'
+import QuickSettings from '@renderer/components/quick-settings'
 import React, { forwardRef, useImperativeHandle, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { cn } from '@renderer/lib/utils'
 import { ChevronLeft } from 'lucide-react'
 
-const sidebarPaths = new Set(['/home', '/profiles', '/proxies', '/connections', '/rules', '/logs', '/settings', '/about'])
+const sidebarPaths = new Set([
+  '/home',
+  '/telegram',
+  '/zapret',
+  '/accelerator',
+  '/plugins',
+  '/profiles',
+  '/proxies',
+  '/connections',
+  '/rules',
+  '/logs',
+  '/settings',
+  '/about'
+])
 const isMac = platform === 'darwin'
 
 interface Props {
@@ -28,10 +43,10 @@ const BasePage = forwardRef<HTMLDivElement, Props>((props, ref) => {
   })
 
   return (
-    <div ref={contentRef} className="w-full h-full">
-      <div className="sticky top-0 z-40 h-14.25 w-full">
-        <div className="app-drag px-2 pt-3 pb-2 flex justify-between h-14.25">
-          <div className="title h-full text-lg leading-8 flex items-center gap-1">
+    <div ref={contentRef} className="flex h-full w-full flex-col">
+      <div className="z-40 h-14.25 w-full shrink-0">
+        <div className="app-drag flex h-full items-center justify-between gap-3 px-4">
+          <div className="title flex min-w-0 items-center gap-1 text-base font-semibold leading-8">
             {(isSubPage || props.showBackButton) && (
               <Button
                 size="icon-sm"
@@ -47,11 +62,12 @@ const BasePage = forwardRef<HTMLDivElement, Props>((props, ref) => {
           <div className="header flex gap-2 h-full items-center app-nodrag">
             {props.headerExtra}
             {props.header}
+            <QuickSettings />
             {!isMac && <WindowControls />}
           </div>
         </div>
       </div>
-      <div className="content h-[calc(100vh-57px)] overflow-y-auto custom-scrollbar">
+      <div className={cn("content min-h-0 flex-1 overflow-y-auto custom-scrollbar", props.contentClassName)}>
         {props.children}
       </div>
     </div>

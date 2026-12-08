@@ -9,8 +9,8 @@ import { cn } from '@renderer/lib/utils'
 import BasePage from '@renderer/components/base/base-page'
 
 const sourceColor: Record<CoreSource, string> = {
-  tgws: 'text-sky-500',
-  zapret: 'text-violet-500',
+  tgws: 'text-sky-700 dark:text-sky-300',
+  zapret: 'text-violet-700 dark:text-violet-300',
   app: 'text-muted-foreground'
 }
 
@@ -126,8 +126,8 @@ const Logs: React.FC = () => {
               <span
                 className={cn(
                   'shrink-0 w-10',
-                  log.type === 'error' && 'text-red-500',
-                  log.type === 'warn' && 'text-yellow-500'
+                  log.type === 'error' && 'text-destructive',
+                  log.type === 'warn' && 'text-warning'
                 )}
               >
                 {log.type}

@@ -46,17 +46,17 @@ export const StatusChecker: React.FC = () => {
               <div key={r.service} className="flex flex-col items-center justify-center p-2 rounded-md bg-background/50 border border-border">
                 <span className="text-xs font-medium mb-1">{r.service}</span>
                 {r.status === 'ok' ? (
-                  <div className="flex items-center gap-1 text-green-500">
+                  <div className="flex items-center gap-1 text-success">
                     <CheckCircle2 className="w-4 h-4" />
                     <span className="text-[10px] font-mono">{r.latencyMs}ms</span>
                   </div>
                 ) : r.status === 'timeout' ? (
-                  <div className="flex items-center gap-1 text-yellow-500">
+                  <div className="flex items-center gap-1 text-warning">
                     <Clock className="w-4 h-4" />
                     <span className="text-[10px]">Таймаут</span>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-1 text-red-500">
+                  <div className="flex items-center gap-1 text-destructive">
                     <XCircle className="w-4 h-4" />
                     <span className="text-[10px]">Ошибка</span>
                   </div>

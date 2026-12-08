@@ -30,7 +30,7 @@ const getSavedLanguage = (): string => {
   if (systemLang.startsWith('ru')) return 'ru-RU'
   if (systemLang.startsWith('en')) return 'en-US'
 
-  return 'ru-RU' // Default to Chinese
+  return 'ru-RU' // Default to Russian
 }
 
 const savedLanguage = getSavedLanguage()
@@ -61,5 +61,18 @@ i18n
 
 // Sync language to main process (tray, macOS menu bar)
 window.electron.ipcRenderer.invoke('setLanguage', savedLanguage)
+
+/**
+ * Change the UI language at runtime and persist the choice. i18n bootstraps
+ * from the same localStorage key on the next launch, while dayjs and the
+ * main process (tray/menu) are updated immediately.
+ */
+export function setAppLanguage(language: string): void {
+  const next = ['zh-CN', 'en-US', 'ru-RU'].includes(language) ? language : 'ru-RU'
+  localStorage.setItem('language', next)
+  void i18n.changeLanguage(next)
+  dayjs.locale(dayjsLocaleMap[next] ?? 'en')
+  window.electron.ipcRenderer.invoke('setLanguage', next)
+}
 
 export default i18n

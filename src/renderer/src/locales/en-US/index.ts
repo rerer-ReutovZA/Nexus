@@ -83,7 +83,25 @@ export default {
   },
 
   sider: {
+    navigation: 'Navigation',
     home: 'Home',
+    telegram: 'Telegram',
+    zapret: 'Zapret',
+    accelerator: 'Accelerator',
+    settings: 'Settings',
+    about: 'About',
+    tagline: 'DPI bypass',
+    groups: {
+      tools: 'Tools',
+      main: 'Overview',
+      connections: 'Connections',
+      system: 'System'
+    },
+    userName: 'Nexus',
+    localProfile: 'Local profile',
+    ready: 'Ready',
+    expand: 'Expand',
+    collapse: 'Collapse',
     proxyGroup: 'Proxy Groups',
     profileManagement: 'Profile Management',
     rules: 'Rules',
@@ -168,7 +186,32 @@ export default {
       proxy: 'Proxy:',
       noProfile: 'No active profile',
       unlimited: 'Unlimited',
-      never: 'Never'
+      never: 'Never',
+      version: 'Version v{{version}}',
+      activeConnection: 'Connection is active',
+      inactiveConnection: 'Connection is off',
+      configure: 'Configure',
+      restartProcesses: 'Restart processes',
+      whyNotWorking: 'Why might it not work?',
+      helpTitle: 'If something is not working',
+      helpAdmin:
+        'Run Nexus as administrator — without it Zapret cannot intercept traffic.',
+      helpStrategy:
+        'Check the selected Zapret strategy: switching to another one often fixes the issue.',
+      helpVpn:
+        'Disable third-party VPNs, proxies and other bypass tools — they conflict with Nexus.',
+      helpLogs: 'Check the logs: they show the exact step where the error happened.',
+      openLogs: 'Open logs',
+      checkStrategies: 'Test strategies',
+      versionLabel: 'Current app version',
+      testingLocked: 'Strategy testing is running — the toggle is locked',
+      telegramStartFailed: 'Failed to start Telegram',
+      telegramStopFailed: 'Failed to stop Telegram',
+      zapretStartFailed: 'Failed to start Zapret',
+      zapretStopFailed: 'Failed to stop Zapret',
+      noActiveProcesses: 'There are no running processes to restart',
+      processesRestarted: 'Processes restarted',
+      restartFailed: 'Failed to restart processes'
     },
     settings: {
       title: 'Application Settings',

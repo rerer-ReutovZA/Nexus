@@ -215,8 +215,9 @@ function syncKillChildren(): void {
 
     // 1) Kill known Nexus child binaries by image name. /T tears down the
     //    whole process tree, so cfproxy worker pools spawned by TgWsProxy
-    //    and winws.exe sub-children are caught too.
+    //    and zapret core (winws.exe / winws2.exe) sub-children are caught too.
     spawnSync('taskkill.exe', ['/F', '/IM', 'TgWsProxy_windows.exe', '/T'], opts)
+    spawnSync('taskkill.exe', ['/F', '/IM', 'winws2.exe', '/T'], opts)
     spawnSync('taskkill.exe', ['/F', '/IM', 'winws.exe', '/T'], opts)
 
     // 2) Stop the WinDivert kernel driver — unloads it from memory so the

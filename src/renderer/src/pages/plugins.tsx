@@ -6,10 +6,7 @@ import { Input } from '@renderer/components/ui/input'
 import { Label } from '@renderer/components/ui/label'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { toast } from 'sonner'
-import { 
-  Puzzle, RefreshCw, Settings2, Save, X, Moon, ShieldAlert, 
-  Send, Terminal, Volume2, Gamepad2, Info, Search, Plus, Trash2
-} from 'lucide-react'
+import { Puzzle, RefreshCw, Settings2, Save, Moon, Send, Terminal, Volume2, Gamepad2 } from 'lucide-react'
 import BasePage from '@renderer/components/base/base-page'
 import { cn } from '@renderer/lib/utils'
 
@@ -31,10 +28,6 @@ const PluginsPage: React.FC = () => {
   const [pluginsDir, setPluginsDir] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   
-  // For Game Trigger
-  const [runningProcesses, setRunningProcesses] = useState<string[]>([])
-  const [procSearch, setProcSearch] = useState('')
-
   const refresh = async () => {
     setLoading(true)
     try {
@@ -49,20 +42,9 @@ const PluginsPage: React.FC = () => {
     }
   }
 
-  const fetchProcesses = async () => {
-    try {
-      const res = await window.electron.ipcRenderer.invoke('app:getRunningProcesses')
-      if (res.ok) setRunningProcesses(res.value)
-    } catch (e) { console.error(e) }
-  }
-
   useEffect(() => { 
     refresh() 
   }, [])
-
-  useEffect(() => {
-    if (editingId === 'game-trigger') fetchProcesses()
-  }, [editingId])
 
   const togglePlugin = async (id: string, enabled: boolean) => {
     const current = appConfig?.enabledPlugins || []
@@ -90,19 +72,6 @@ const PluginsPage: React.FC = () => {
     })
   }
 
-  const addGameProcess = (name: string) => {
-    const current = appConfig?.pluginSettings?.['game-trigger']?.processes || ''
-    const list = current.split(',').map((s: string) => s.trim()).filter(Boolean)
-    if (list.includes(name)) return
-    updateSettings('game-trigger', { processes: [...list, name].join(', ') })
-  }
-
-  const removeGameProcess = (name: string) => {
-    const current = appConfig?.pluginSettings?.['game-trigger']?.processes || ''
-    const list = current.split(',').map((s: string) => s.trim()).filter(Boolean)
-    updateSettings('game-trigger', { processes: list.filter((x: string) => x !== name).join(', ') })
-  }
-
   return (
     <BasePage 
       title="Плагины"
@@ -116,7 +85,7 @@ const PluginsPage: React.FC = () => {
       <div className="px-4 pb-6 space-y-4">
         <Card className="bg-card/30 border-dashed border-primary/20">
           <CardContent className="p-3">
-            <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest mb-1.5 opacity-50">Директория плагинов</p>
+            <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest mb-1.5">Директория плагинов</p>
             <div className="flex items-center gap-2">
               <code className="flex-1 bg-background/50 p-1.5 rounded border border-border text-[10px] font-mono truncate select-all">
                 {pluginsDir || 'Загрузка пути...'}
@@ -147,7 +116,7 @@ const PluginsPage: React.FC = () => {
                     </div>
                     <div>
                       <CardTitle className="text-base font-bold">{p.manifest.name}</CardTitle>
-                      <div className="text-[10px] text-muted-foreground uppercase font-bold tracking-tight opacity-70">
+                      <div className="text-[10px] text-muted-foreground uppercase font-bold tracking-tight">
                         v{p.manifest.version} • {p.manifest.author}
                       </div>
                     </div>
@@ -177,6 +146,17 @@ const PluginsPage: React.FC = () => {
                   {editingId === p.manifest.id && (
                     <div className="pt-4 border-t border-dashed space-y-4 animate-in slide-in-from-top-2 duration-200">
                       
+                      {p.manifest.id === 'game-trigger' && (
+                        <div className="space-y-1.5">
+                          <Label htmlFor="game-trigger-processes">Процессы через запятую</Label>
+                          <Input
+                            id="game-trigger-processes"
+                            value={appConfig?.pluginSettings?.['game-trigger']?.processes ?? ''}
+                            onChange={(event) => updateSettings('game-trigger', { processes: event.target.value })}
+                          />
+                        </div>
+                      )}
+
                       {/* Night Shift Settings */}
                       {p.manifest.id === 'night-shift' && (
                         <div className="grid grid-cols-2 gap-4">

@@ -9,6 +9,7 @@ import {
   isWinwsRunning,
   killWinws,
   listStrategies,
+  patchStrategyLaunchers,
   startZapret,
   withZapretLock
 } from './zapret'
@@ -269,6 +270,10 @@ export function runStrategyTests(): Promise<StrategyTestReport> {
         // will null out its global `child` once cmd.exe sees winws die.
         if (wasRunning) await killWinws()
         await sleep(500)
+
+        // Same repair as startZapretImpl: ensure every strategy launches the
+        // core as a direct child before we begin spawning them in a sweep.
+        patchStrategyLaunchers(zapretBundleDir())
 
         for (let i = 0; i < strategies.length; i++) {
           const s = strategies[i]

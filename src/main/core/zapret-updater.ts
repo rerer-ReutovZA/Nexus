@@ -1,13 +1,12 @@
+import { existsSync, readFileSync } from 'fs'
+import path from 'path'
 import { installZapretBundle } from './zapret'
 import { getAppConfig, patchAppConfig } from '../config'
 import { loadUpdateCache, saveUpdateCache } from '../utils/update-cache'
+import { zapretBundleDir } from '../utils/dirs'
+import { fetchLatestRelease, type GithubReleaseInfo } from '../utils/github-release'
 
 const REPO = 'Flowseal/zapret-discord-youtube'
-const RELEASES_LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`
-const REQUEST_HEADERS: Record<string, string> = {
-  'User-Agent': 'Nexus-Updater',
-  Accept: 'application/vnd.github+json'
-}
 
 export interface ZapretUpdateInfo {
   installed?: string
@@ -52,19 +51,6 @@ function compareVersion(a: string, b: string): number {
   return 0
 }
 
-interface GhAsset {
-  name: string
-  browser_download_url: string
-  size: number
-}
-interface GhRelease {
-  tag_name?: string
-  name?: string
-  html_url?: string
-  published_at?: string
-  assets?: GhAsset[]
-}
-
 // 12-hour cache, persisted to disk via update-cache helper so the very
 let cache: { at: number; data: ZapretUpdateInfo } | null = null
 let cacheHydrated = false
@@ -91,8 +77,26 @@ function backgroundRefresh(): void {
 
 const BUNDLED_ZAPRET_VERSION = '1.9.8c'
 
+/**
+ * Read the version declared by the active bundle's service.bat. This covers
+ * configs that lost `installedVersion` (fresh profile, portable copy) and
+ * correctly reports 2.x bundles instead of falling back to the old 1.9.8c
+ * constant.
+ */
+function installedFromBundle(): string | undefined {
+  try {
+    const service = path.join(zapretBundleDir(), 'service.bat')
+    if (!existsSync(service)) return undefined
+    const m = readFileSync(service, 'utf-8').match(/set\s+"LOCAL_VERSION=([^"\r\n]+)"/i)
+    return m?.[1]?.trim() || undefined
+  } catch {
+    return undefined
+  }
+}
+
 function effectiveInstalled(cfgInstalled?: string): string {
-  return cfgInstalled && cfgInstalled.trim() ? cfgInstalled.trim() : BUNDLED_ZAPRET_VERSION
+  if (cfgInstalled && cfgInstalled.trim()) return cfgInstalled.trim()
+  return installedFromBundle() ?? BUNDLED_ZAPRET_VERSION
 }
 
 export async function checkZapretUpdate(force = false): Promise<ZapretUpdateInfo> {
@@ -115,20 +119,18 @@ export async function checkZapretUpdate(force = false): Promise<ZapretUpdateInfo
   const installed = effectiveInstalled(cfg.zapret?.installedVersion)
   const dismissedTag = cfg.zapret?.dismissedUpdateTag
 
-  let release: GhRelease
+  let release: GithubReleaseInfo
   try {
-    const res = await fetch(RELEASES_LATEST_URL, { headers: REQUEST_HEADERS })
-    if (!res.ok) throw new Error(`GitHub API ${res.status}`)
-    release = (await res.json()) as GhRelease
+    release = await fetchLatestRelease(REPO)
   } catch (e) {
     // Network/rate-limit failures are non-fatal — UI just stays quiet.
     throw new Error(`Не удалось проверить обновления: ${e instanceof Error ? e.message : String(e)}`)
   }
 
-  const latestRaw = release.tag_name ?? release.name ?? ''
+  const latestRaw = release.tag ?? ''
   const latest = latestRaw.replace(/^v/i, '').trim() || undefined
 
-  const assets = release.assets ?? []
+  const assets = release.assets
   // Prefer the canonical "zapret-discord-youtube-*.zip" asset, fall back
   // to any .zip if the maintainer renamed it.
   const zipAsset =
@@ -142,10 +144,10 @@ export async function checkZapretUpdate(force = false): Promise<ZapretUpdateInfo
     latest,
     hasUpdate,
     assetName: zipAsset?.name,
-    assetUrl: zipAsset?.browser_download_url,
+    assetUrl: zipAsset?.url,
     assetSize: zipAsset?.size,
-    releaseUrl: release.html_url,
-    publishedAt: release.published_at,
+    releaseUrl: release.htmlUrl,
+    publishedAt: release.publishedAt,
     dismissed: !!latest && dismissedTag === latest
   }
 
@@ -162,7 +164,7 @@ export async function installZapretUpdate(
 
   let buf: Buffer
   try {
-    const res = await fetch(assetUrl, { headers: { 'User-Agent': REQUEST_HEADERS['User-Agent'] } })
+    const res = await fetch(assetUrl, { headers: { 'User-Agent': 'Nexus-Updater' } })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const ab = await res.arrayBuffer()
     buf = Buffer.from(ab)

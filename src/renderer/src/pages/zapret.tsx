@@ -329,7 +329,7 @@ const Zapret: React.FC = () => {
               </div>
               <div className="text-xs text-muted-foreground truncate">
                 {installing
-                  ? 'Останавливаем winws.exe, распаковываем архив…'
+                  ? 'Останавливаем ядро Zapret, распаковываем архив…'
                   : `Текущая версия: v${updateInfo.installed ?? '?'}`}
               </div>
             </div>
@@ -720,12 +720,12 @@ const Zapret: React.FC = () => {
                       )}
                     </div>
                     {isFailed ? (
-                      <span className="shrink-0 inline-flex items-center gap-1 text-[11px] text-red-400">
+                      <span className="shrink-0 inline-flex items-center gap-1 text-[11px] text-destructive">
                         <XCircle className="h-3.5 w-3.5" />
                         {result?.okCount ?? 0}/{result?.totalCount ?? 0}
                       </span>
                     ) : isPassed ? (
-                      <span className="shrink-0 inline-flex items-center gap-1 text-[11px] text-emerald-400">
+                      <span className="shrink-0 inline-flex items-center gap-1 text-[11px] text-success">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         {result?.okCount ?? 0}/{result?.totalCount ?? 0}
                       </span>

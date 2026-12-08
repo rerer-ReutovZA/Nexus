@@ -6,10 +6,8 @@ import { Input } from '@renderer/components/ui/input'
 import { Label } from '@renderer/components/ui/label'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { toast } from 'sonner'
-import { 
-  Zap, Globe, ShieldCheck, Download, 
-  Activity, ListFilter,
-  Plus, Trash2, Radio, Search, RefreshCw, X, Server,
+import {
+  Zap, Globe, ShieldCheck, ListFilter, Trash2, RefreshCw, Server,
   Monitor, ArrowUpCircle, ArrowDownCircle, Gauge
 } from 'lucide-react'
 import BasePage from '@renderer/components/base/base-page'
@@ -26,13 +24,15 @@ const formatBytes = (bytes: number, decimals = 2) => {
 
 const AcceleratorPage: React.FC = () => {
   const { appConfig, patchAppConfig } = useAppConfig()
-  const [status, setStatus] = useState<any>({ state: 'stopped' })
+  const [status, setStatus] = useState<CoreStatus & {
+    traffic?: { up: number; down: number; totalUp: number; totalDown: number }
+  }>({ state: 'stopped' })
   const [loading, setLoading] = useState(false)
   const [runningProcesses, setRunningProcesses] = useState<string[]>([])
   const [procSearch, setProcSearch] = useState('')
   const [pings, setPings] = useState<Record<string, number>>({})
 
-  const config = appConfig?.accelerator || {
+  const config: AcceleratorConfig = appConfig?.accelerator ?? {
     enabled: false,
     subscriptionUrl: '',
     proxies: [],
@@ -64,7 +64,7 @@ const AcceleratorPage: React.FC = () => {
     return () => cleanup()
   }, [])
 
-  const update = (patch: Partial<typeof config>) => {
+  const update = (patch: Partial<AcceleratorConfig>) => {
     patchAppConfig({ accelerator: { ...config, ...patch } })
   }
 
@@ -72,21 +72,23 @@ const AcceleratorPage: React.FC = () => {
     setLoading(true)
     try {
       if (!enabled) {
-        await window.electron.ipcRenderer.invoke('singbox:stop')
+        const result = await window.electron.ipcRenderer.invoke('singbox:stop')
+        if (!result.ok) throw new Error(result.message)
         toast.success('Ускоритель остановлен')
       } else {
         // Ensure a proxy is selected
-        if (!config.selectedProxy) {
-          if ((config.proxies || []).length > 0) {
-            const firstId = config.proxies![0].id
+        if (!config.proxies?.some((proxy) => proxy.id === config.selectedProxy)) {
+          const firstProxy = config.proxies?.[0]
+          if (firstProxy) {
+            const firstId = firstProxy.id
             // We MUST wait for the config to be patched before starting the engine
-            await window.electron.ipcRenderer.invoke('app:patchConfig', { 
-              accelerator: { ...config, selectedProxy: firstId } 
+            const result = await window.electron.ipcRenderer.invoke('app:patchConfig', {
+              accelerator: { ...config, selectedProxy: firstId }
             })
+            if (!result.ok) throw new Error(result.message)
             toast.info('Автоматически выбран первый сервер')
           } else {
             toast.error('Сначала добавьте подписку и выберите сервер')
-            setLoading(false)
             return
           }
         }
@@ -234,14 +236,14 @@ const AcceleratorPage: React.FC = () => {
               <CardContent className="p-4 flex justify-between items-center">
                  <div>
                     <div className="flex items-center gap-2 mb-1">
-                       <Gauge className="size-3.5 text-green-500" />
+                       <Gauge className="size-3.5 text-success" />
                        <span className="text-[10px] uppercase font-bold text-muted-foreground">Total Traffic (Session)</span>
                     </div>
                     <p className="text-xl font-mono font-bold leading-none">
                        {formatBytes((status.traffic?.totalDown || 0) + (status.traffic?.totalUp || 0))}
                     </p>
                  </div>
-                 <div className="text-right opacity-50">
+                 <div className="text-right text-muted-foreground">
                     <p className="text-[9px] font-mono">↓ {formatBytes(status.traffic?.totalDown || 0)}</p>
                     <p className="text-[9px] font-mono">↑ {formatBytes(status.traffic?.totalUp || 0)}</p>
                  </div>
@@ -334,7 +336,7 @@ const AcceleratorPage: React.FC = () => {
                         {ping !== undefined ? (
                           <span className={cn(
                             "text-[10px] font-mono font-bold",
-                            ping === -1 ? "text-red-500" : ping < 100 ? "text-green-500" : ping < 250 ? "text-yellow-500" : "text-red-500"
+                            ping === -1 ? "text-destructive" : ping < 100 ? "text-success" : ping < 250 ? "text-warning" : "text-destructive"
                           )}>
                             {ping === -1 ? 'Err' : `${ping}ms`}
                           </span>
@@ -358,13 +360,13 @@ const AcceleratorPage: React.FC = () => {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
-               {[
+               {([
                  { id: 'all', label: 'Весь трафик', desc: 'Проксировать абсолютно всё' },
                  { id: 'selective', label: 'Выборочно', desc: 'Только выбранные процессы' }
-               ].map(m => (
+               ] as const).map(m => (
                  <div 
                    key={m.id}
-                   onClick={() => update({ routeMode: m.id as any })}
+                   onClick={() => update({ routeMode: m.id })}
                    className={cn(
                      "p-3 rounded-lg border cursor-pointer flex items-center justify-between",
                      config.routeMode === m.id ? "bg-primary/5 border-primary/40" : "bg-transparent border-stroke hover:border-primary/20"
@@ -392,27 +394,36 @@ const AcceleratorPage: React.FC = () => {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-1.5">
-                <Label className="text-[9px] uppercase font-bold text-muted-foreground text-opacity-60">Выбрать из запущенных</Label>
+                <Label className="text-[9px] uppercase font-bold text-muted-foreground" htmlFor="accelerator-process-search">Выбрать из запущенных</Label>
+                <Input
+                  id="accelerator-process-search"
+                  type="search"
+                  value={procSearch}
+                  onChange={(event) => setProcSearch(event.target.value)}
+                  placeholder="Имя процесса"
+                  className="h-8 text-xs"
+                />
                 <div className="mt-1 grid grid-cols-2 gap-1 max-h-[120px] overflow-y-auto pr-1 custom-scrollbar">
                   {filteredProcesses.map(p => (
-                    <div 
-                      key={p} 
+                    <button
+                      type="button"
+                      key={p}
                       onClick={() => addProcess(p)}
-                      className="p-1.5 rounded border border-stroke bg-background/20 text-[9px] font-mono cursor-pointer hover:bg-primary/10 hover:border-primary/30 truncate"
+                      className="p-1.5 rounded border border-stroke bg-background/20 text-xs font-mono cursor-pointer hover:bg-primary/10 hover:border-primary/30 truncate"
                     >
                       {p}
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
 
               <div className="space-y-2 pt-2 border-t border-dashed">
-                <Label className="text-[9px] uppercase font-bold text-muted-foreground text-opacity-60">Активные правила</Label>
+                <Label className="text-[9px] uppercase font-bold text-muted-foreground">Активные правила</Label>
                 <div className="space-y-1 max-h-[100px] overflow-y-auto pr-1 custom-scrollbar">
                   {(config.selectedProcesses || []).map(p => (
                     <div key={p} className="flex items-center justify-between p-1.5 rounded bg-primary/5 border border-primary/20">
                       <span className="text-[11px] font-mono truncate">{p}</span>
-                      <Button size="icon" variant="ghost" className="size-6 text-muted-foreground hover:text-destructive" onClick={() => removeProcess(p)}>
+                      <Button size="icon" variant="ghost" className="size-6 text-muted-foreground hover:text-destructive" onClick={() => removeProcess(p)} aria-label={`Удалить ${p}`}>
                         <Trash2 className="size-3" />
                       </Button>
                     </div>

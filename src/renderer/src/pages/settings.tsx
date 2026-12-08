@@ -217,7 +217,7 @@ const Settings: React.FC = () => {
           <CardContent className="space-y-3">
             <div className="space-y-2 rounded-lg border border-stroke/70 bg-card/45 p-3">
               <div className="flex items-center justify-between gap-3">
-                <Label className="text-sm">Яркость фоновой карты</Label>
+                <Label className="text-sm">Яркость фонового свечения</Label>
                 <span className="text-xs tabular-nums text-muted-foreground">
                   {appConfig?.backgroundImageOpacity ?? 65}%
                 </span>
@@ -233,7 +233,7 @@ const Settings: React.FC = () => {
             </div>
             <div className="space-y-2 rounded-lg border border-stroke/70 bg-card/45 p-3">
               <div className="flex items-center justify-between gap-3">
-                <Label className="text-sm">Размытие фона на страницах</Label>
+                <Label className="text-sm">Размытие фонового свечения</Label>
                 <span className="text-xs tabular-nums text-muted-foreground">
                   {appConfig?.backgroundBlur ?? 48}px
                 </span>

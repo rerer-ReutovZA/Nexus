@@ -53,6 +53,24 @@ const FARCRY6_HOSTS_END = '# Nexus Far Cry 6 DNS END'
 let child: ChildProcess | null = null
 let status: CoreStatus = { state: 'stopped' }
 
+/**
+ * Binary names used by the supported zapret cores:
+ *  - winws.exe   — classic zapret (1.x)
+ *  - winws2.exe  — zapret2 (2.x, Lua-based)
+ * Both may be present in transitional bundles, so every process check must
+ * consider the whole list.
+ */
+const ZAPRET_IMAGE_NAMES = ['winws2.exe', 'winws.exe'] as const
+
+/** Resolve the actual core binary inside a bundle directory, if any. */
+export function findZapretBinary(dir: string): string | null {
+  for (const image of ZAPRET_IMAGE_NAMES) {
+    const candidate = path.join(dir, 'bin', image)
+    if (existsSync(candidate)) return candidate
+  }
+  return null
+}
+
 function broadcast(channel: string, ...args: unknown[]): void {
   for (const w of BrowserWindow.getAllWindows()) {
     if (!w.isDestroyed()) w.webContents.send(channel, ...args)
@@ -92,11 +110,15 @@ export function listStrategies(): StrategyDescriptor[] {
     const full = path.join(dir, f)
     let description = ''
     try {
-      const head = readFileSync(full, 'utf-8').split(/\r?\n/).slice(0, 10)
+      const head = readFileSync(full, 'utf-8').split(/\r?\n/).slice(0, 14)
       for (const line of head) {
         const m = line.match(/^\s*(?:::|REM)\s*(.+)$/i)
         if (m) {
-          description = m[1].trim()
+          const text = m[1].trim()
+          // zapret2 strategies start with a code-page marker such as
+          // `:: 65001 - UTF-8`; skip it and keep looking for a real note.
+          if (/^\d+\s*[-–]\s*UTF-?8$/i.test(text)) continue
+          description = text
           break
         }
       }
@@ -255,6 +277,27 @@ export async function enableFarCry6(): Promise<{
   return { strategy, restarted: wasRunning, dnsRecords }
 }
 
+// Upstream .bat files launch winws via `start ... /min`, which detaches the
+// core from cmd.exe. Nexus needs it as a direct child so stdout is captured
+// for health detection and taskkill /T can reach it. Keep this idempotent:
+// it also repairs bundles that were copied/installed by older Nexus builds.
+const START_WRAPPER_RE = /start\s+"zapret:\s*%~n0"\s+\/min\s+/gi
+
+export function patchStrategyLaunchers(dir: string): void {
+  if (!existsSync(dir)) return
+  for (const file of readdirSync(dir)) {
+    if (!/^general.*\.bat$/i.test(file)) continue
+    const full = path.join(dir, file)
+    try {
+      const before = readFileSync(full, 'utf-8')
+      const after = before.replace(START_WRAPPER_RE, '')
+      if (after !== before) writeFileSync(full, after, 'utf-8')
+    } catch {
+      /* best-effort patch — bad encoding etc. */
+    }
+  }
+}
+
 export async function installZapretBundle(
   zipBytes: Uint8Array
 ): Promise<{ strategies: number; installedVersion?: string }> {
@@ -272,9 +315,11 @@ export async function installZapretBundle(
     }
   }
 
-  // FORCE KILL any orphan winws.exe to release DLL locks (cygwin1.dll etc)
+  // FORCE KILL any orphan zapret core to release DLL locks (cygwin1.dll etc)
   if (process.platform === 'win32') {
-    spawnSync('taskkill.exe', ['/F', '/IM', 'winws.exe', '/T'], { windowsHide: true })
+    for (const image of ZAPRET_IMAGE_NAMES) {
+      spawnSync('taskkill.exe', ['/F', '/IM', image, '/T'], { windowsHide: true })
+    }
 
     for (const name of WINDIVERT_SERVICE_NAMES) {
       try {
@@ -315,12 +360,16 @@ export async function installZapretBundle(
     ? generalPath.slice(0, generalPath.lastIndexOf('/') + 1)
     : ''
 
-  const expectedBin = `${rootPrefix}bin/winws.exe`
-  const hasBin = entries.some(
-    (e) => !e.isDirectory && normalize(e.entryName).toLowerCase() === expectedBin.toLowerCase()
+  // Accept both cores: zapret 1.x ships winws.exe, zapret2 2.x ships
+  // winws2.exe. Transitional archives may contain both.
+  const expectedBins = [`${rootPrefix}bin/winws2.exe`, `${rootPrefix}bin/winws.exe`]
+  const coreBin = expectedBins.find((bin) =>
+    entries.some(
+      (e) => !e.isDirectory && normalize(e.entryName).toLowerCase() === bin.toLowerCase()
+    )
   )
-  if (!hasBin) {
-    throw new Error('Архив повреждён или неполный: не найден bin/winws.exe')
+  if (!coreBin) {
+    throw new Error('Архив повреждён или неполный: не найден bin/winws2.exe или bin/winws.exe')
   }
 
   const dest = zapretRuntimeDir()
@@ -343,37 +392,61 @@ export async function installZapretBundle(
     written++
   }
 
-  // FORCE COPY default lists to AppData so new domains apply instantly
+  // Merge Nexus' curated default lists into the fresh bundle. Overwriting
+  // would downgrade newer zapret2 hostlists; skipping entirely would lose
+  // domains shipped only with Nexus. Union of both keeps every entry.
   const builtinListsDir = path.join(resourcesDir(), 'zapret', 'lists')
   const runtimeListsDir = path.join(dest, 'lists')
   if (existsSync(builtinListsDir)) {
     if (!existsSync(runtimeListsDir)) mkdirSync(runtimeListsDir, { recursive: true })
     const lists = readdirSync(builtinListsDir)
     for (const file of lists) {
-      if (file.endsWith('.txt')) {
-        copyFileSync(path.join(builtinListsDir, file), path.join(runtimeListsDir, file))
+      if (!file.endsWith('.txt')) continue
+      const source = path.join(builtinListsDir, file)
+      const target = path.join(runtimeListsDir, file)
+      try {
+        if (!existsSync(target)) {
+          copyFileSync(source, target)
+          continue
+        }
+        const existing = readFileSync(target, 'utf-8').split(/\r?\n/)
+        const seen = new Set(
+          existing.map((line) => line.trim().toLowerCase()).filter((line) => line.length > 0)
+        )
+        const additions: string[] = []
+        for (const line of readFileSync(source, 'utf-8').split(/\r?\n/)) {
+          const trimmed = line.trim()
+          const key = trimmed.toLowerCase()
+          if (!key || seen.has(key)) continue
+          seen.add(key)
+          additions.push(trimmed)
+        }
+        if (additions.length) {
+          const base = existing.join('\n').replace(/\n+$/, '')
+          writeFileSync(target, `${base}${base ? '\n' : ''}${additions.join('\n')}\n`, 'utf-8')
+        }
+      } catch {
+        /* best-effort list merge */
       }
     }
   }
 
-  const startWrapperRe = /start\s+"zapret:\s*%~n0"\s+\/min\s+/gi
-  for (const f of readdirSync(dest)) {
-    if (!/^general.*\.bat$/i.test(f)) continue
-    const full = path.join(dest, f)
-    try {
-      const before = readFileSync(full, 'utf-8')
-      const after = before.replace(startWrapperRe, '')
-      if (after !== before) writeFileSync(full, after, 'utf-8')
-    } catch {
-      /* best-effort patch — bad encoding etc. */
-    }
-  }
+  patchStrategyLaunchers(dest)
 
-  // Try to infer the upstream release version from the archive's top-level
-  // folder, e.g. "zapret-discord-youtube-1.7.7/" → "1.7.7". Falls back to
-  // undefined for archives unpacked at the zip root or with custom prefix.
+  // Prefer the version declared by service.bat (works for both 1.x and 2.x
+  // archives regardless of the zip layout). Fall back to the top-level
+  // folder name, e.g. "zapret-discord-youtube-1.7.7/" → "1.7.7".
   let installedVersion: string | undefined
-  if (rootPrefix) {
+  try {
+    const serviceBat = path.join(dest, 'service.bat')
+    if (existsSync(serviceBat)) {
+      const m = readFileSync(serviceBat, 'utf-8').match(/set\s+"LOCAL_VERSION=([^"\r\n]+)"/i)
+      if (m) installedVersion = m[1].trim()
+    }
+  } catch {
+    /* noop */
+  }
+  if (!installedVersion && rootPrefix) {
     const m = rootPrefix.match(/zapret-discord-youtube-(.+?)\/?$/i)
     if (m) installedVersion = m[1]
   }
@@ -409,13 +482,18 @@ export function stopZapret(): Promise<void> {
   return withLock(() => stopZapretImpl())
 }
 
-/** Kill any orphan winws.exe instances by image name. */
+/** Kill any orphan core instance (winws.exe and/or winws2.exe). */
 export function killWinws(): Promise<void> {
-  return new Promise((resolve) => {
-    const p = spawn('taskkill.exe', ['/F', '/IM', 'winws.exe'], { windowsHide: true })
-    p.on('exit', () => resolve())
-    p.on('error', () => resolve())
-  })
+  return Promise.all(
+    ZAPRET_IMAGE_NAMES.map(
+      (image) =>
+        new Promise<void>((resolve) => {
+          const p = spawn('taskkill.exe', ['/F', '/T', '/IM', image], { windowsHide: true })
+          p.on('exit', () => resolve())
+          p.on('error', () => resolve())
+        })
+    )
+  ).then(() => undefined)
 }
 
 /**
@@ -552,15 +630,19 @@ export function ensureWinDivertReady(): void {
   }
 }
 
-/** Returns true if at least one winws.exe is running. */
+/**
+ * Returns true if at least one zapret core (1.x or 2.x) is running.
+ * A single unfiltered `tasklist` is faster than two filtered spawns, which
+ * matters because the startup health loop calls this every 100 ms.
+ */
 export function isWinwsRunning(): Promise<boolean> {
   return new Promise((resolve) => {
-    const p = spawn('tasklist.exe', ['/FI', 'IMAGENAME eq winws.exe', '/NH'], { windowsHide: true })
+    const p = spawn('tasklist.exe', ['/NH'], { windowsHide: true })
     let out = ''
     p.stdout?.on('data', (b) => {
       out += b.toString()
     })
-    p.on('exit', () => resolve(/winws\.exe/i.test(out)))
+    p.on('exit', () => resolve(/winws2?\.exe/i.test(out)))
     p.on('error', () => resolve(false))
   })
 }
@@ -608,10 +690,18 @@ function ensureZapretFilters(z: ZapretConfig): void {
   const gameFlagFile = path.join(utilsDir, 'game_filter.enabled')
 
   // 1. Game Filter
+  // 1.9.x reads only the first line and expects a bare "all"/"tcp"/"udp".
+  // 2.0.x parses `mode=...` plus optional `tcp=`/`udp=` port ranges, but it
+  // also understands a bare `all` line. Writing the mode first and the
+  // ranges afterwards satisfies both parsers.
   if (!z.gameFilter || z.gameFilter === 'disabled') {
     if (existsSync(gameFlagFile)) rmSync(gameFlagFile, { force: true })
   } else {
-    writeFileSync(gameFlagFile, z.gameFilter, 'utf-8')
+    writeFileSync(
+      gameFlagFile,
+      `${z.gameFilter}\ntcp=1024-65535\nudp=1024-65535\n`,
+      'utf-8'
+    )
   }
 
   // 2. IPSet Filter
@@ -659,15 +749,40 @@ async function startZapretImpl(): Promise<void> {
     throw new Error('no active zapret strategy configured')
   }
   const dir = zapretBundleDir()
-  const batPath = path.join(dir, z.activeStrategy)
+  const coreBinary = findZapretBinary(dir)
+  if (!coreBinary) {
+    const message =
+      'Ядро Zapret не найдено (bin/winws2.exe или bin/winws.exe). Обновите Zapret на странице Zapret.'
+    setStatus({ state: 'error', lastError: message })
+    log('error', message)
+    throw new Error(message)
+  }
+
+  let strategy = z.activeStrategy
+  let batPath = path.join(dir, strategy)
   if (!existsSync(batPath)) {
-    setStatus({ state: 'error', lastError: `strategy not found: ${batPath}` })
-    log('error', `strategy not found: ${batPath}`)
-    throw new Error(`zapret strategy not found: ${batPath}`)
+    // Upstream 2.x renamed/removed some 1.x strategies. Pick any available
+    // one and persist it instead of leaving the user with a dead toggle.
+    const fallback = listStrategies()[0]
+    if (!fallback) {
+      setStatus({ state: 'error', lastError: `strategy not found: ${batPath}` })
+      log('error', `strategy not found: ${batPath}`)
+      throw new Error(`zapret strategy not found: ${batPath}`)
+    }
+    log('warn', `strategy not found: ${batPath}; falling back to ${fallback.file}`)
+    strategy = fallback.file
+    batPath = path.join(dir, strategy)
+    try {
+      await patchAppConfig({
+        zapret: { ...(cfg.zapret as ZapretConfig), activeStrategy: strategy }
+      })
+    } catch {
+      /* best-effort — startup can still proceed */
+    }
   }
 
   setStatus({ state: 'starting', startedAt: Date.now(), lastError: undefined })
-  log('info', `launching: ${batPath}`)
+  log('info', `launching: ${batPath} (${path.basename(coreBinary)})`)
   stopRequested = false
 
   ensureZapretFilters(z)
@@ -676,9 +791,14 @@ async function startZapretImpl(): Promise<void> {
   // autostart on a fresh boot when there's nothing to clean up. WinDivert
   // is loaded on first .bat run, so we want the spawn ASAP.
   if (await isWinwsRunning()) {
-    log('info', 'stale winws.exe detected — cleaning up')
+    log('info', 'stale zapret core detected — cleaning up')
     await killWinws()
   }
+
+  // Repairs bundles installed by older Nexus builds (or copied by hand)
+  // where `start ... /min` still detaches winws/winws2 from cmd.exe. Done
+  // after the stale-core cleanup so cmd no longer holds the .bat open.
+  patchStrategyLaunchers(dir)
 
   ensureWinDivertReady()
   resetWinwsHealth()
@@ -721,7 +841,7 @@ async function startZapretImpl(): Promise<void> {
       setStatus({
         state: code === 0 || signal === 'SIGTERM' ? 'stopped' : 'error',
         pid: undefined,
-        lastError: code && code !== 0 ? `winws.exe exited with code ${code}` : undefined
+        lastError: code && code !== 0 ? `zapret core exited with code ${code}` : undefined
       })
     }
   })
@@ -731,7 +851,7 @@ async function startZapretImpl(): Promise<void> {
     if (!child) return // cmd already died — exit handler will set error
 
     if (winwsHealth === 'failed') {
-      log('error', `winws.exe reported a fatal error: ${winwsLastError ?? '(no detail)'}`)
+      log('error', `zapret core reported a fatal error: ${winwsLastError ?? '(no detail)'}`)
       await killWinws()
       setStatus({
         state: 'error',
@@ -745,7 +865,7 @@ async function startZapretImpl(): Promise<void> {
 
     if (winwsHealth === 'capturing' && (await isWinwsRunning())) {
       setStatus({ state: 'running', pid: child.pid })
-      log('info', `winws.exe is capturing (${Date.now() - (status.startedAt ?? Date.now())}ms)`)
+      log('info', `zapret core is capturing (${Date.now() - (status.startedAt ?? Date.now())}ms)`)
       return
     }
 
@@ -754,15 +874,15 @@ async function startZapretImpl(): Promise<void> {
 
   if ((await isWinwsRunning()) && child) {
     setStatus({ state: 'running', pid: child.pid })
-    log('warn', 'winws.exe is up but no health signal seen in 7s — assuming OK')
+    log('warn', 'zapret core is up but no health signal seen in 7s — assuming OK')
     return
   }
 
   setStatus({
     state: 'error',
-    lastError: 'winws.exe не запустился за 7с — запустите приложение от администратора'
+    lastError: 'Ядро Zapret не запустилось за 7с — запустите приложение от администратора'
   })
-  log('error', 'winws.exe did not appear — check admin rights / antivirus')
+  log('error', 'zapret core did not appear — check admin rights / antivirus')
 }
 
 async function stopZapretImpl(): Promise<void> {

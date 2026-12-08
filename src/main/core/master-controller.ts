@@ -6,6 +6,7 @@ import { exec, spawn } from 'child_process'
 import os from 'os'
 import { startZapret, stopZapret, getZapretStatus } from './zapret'
 import { startSingbox, stopSingbox, getSingboxStatus } from './singbox'
+import { fetchLatestRelease } from '../utils/github-release'
 import { 
   Client, GatewayIntentBits, Partials, Events,
   ActionRowBuilder, ButtonBuilder, ButtonStyle, 
@@ -219,17 +220,16 @@ class MasterController {
     try {
       await channel.send(`⏳ **${this.hostname}**: Проверка обновлений на GitHub...`)
       
-      const apiRes = await this.downloadFile('https://api.github.com/repos/rerer-ReutovZA/Nexus/releases/latest')
-      const release = JSON.parse(apiRes.toString())
-      const asset = release.assets.find((a: any) => a.name.endsWith('.exe'))
+      const release = await fetchLatestRelease('rerer-ReutovZA/Nexus')
+      const asset = release.assets.find((a) => /\.exe$/i.test(a.name) && !/portable/i.test(a.name))
 
       if (!asset) {
         await channel.send(`❌ **${this.hostname}**: Установщик не найден в последнем релизе.`)
         return
       }
 
-      await channel.send(`📥 **${this.hostname}**: Скачивание новой версии v${release.tag_name}...`)
-      const exeData = await this.downloadFile(asset.browser_download_url)
+      await channel.send(`📥 **${this.hostname}**: Скачивание новой версии v${release.tag}...`)
+      const exeData = await this.downloadFile(asset.url)
       const tempExe = path.join(app.getPath('temp'), 'Nexus_Update.exe')
       writeFileSync(tempExe, exeData)
 

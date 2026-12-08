@@ -84,7 +84,25 @@ export default {
   },
 
   sider: {
+    navigation: 'Навигация',
     home: 'Главная',
+    telegram: 'Telegram',
+    zapret: 'Zapret',
+    accelerator: 'Ускоритель',
+    settings: 'Настройки',
+    about: 'Информация',
+    tagline: 'Обход блокировок',
+    groups: {
+      tools: 'Инструменты',
+      main: 'Обзор',
+      connections: 'Подключения',
+      system: 'Система'
+    },
+    userName: 'Nexus',
+    localProfile: 'Локальный профиль',
+    ready: 'Готово',
+    expand: 'Развернуть',
+    collapse: 'Свернуть',
     proxyGroup: 'Группы прокси',
     profileManagement: 'Профили',
     rules: 'Правила',
@@ -169,7 +187,32 @@ export default {
       proxy: 'Прокси:',
       noProfile: 'Нет активного профиля',
       unlimited: 'Безлимит',
-      never: 'Никогда'
+      never: 'Никогда',
+      version: 'Версия v{{version}}',
+      activeConnection: 'Соединение активно',
+      inactiveConnection: 'Соединение выключено',
+      configure: 'Настроить',
+      restartProcesses: 'Перезапустить процессы',
+      whyNotWorking: 'Почему может не работать?',
+      helpTitle: 'Если что-то не работает',
+      helpAdmin:
+        'Запустите Nexus от имени администратора — без этого Zapret не сможет перехватывать трафик.',
+      helpStrategy:
+        'Проверьте выбранную стратегию Zapret: другая стратегия часто решает проблему.',
+      helpVpn:
+        'Отключите сторонние VPN, прокси и другие программы обхода блокировок — они конфликтуют.',
+      helpLogs: 'Загляните в логи: там видно, на каком шаге произошла ошибка.',
+      openLogs: 'Открыть логи',
+      checkStrategies: 'Проверить стратегии',
+      versionLabel: 'Текущая версия приложения',
+      testingLocked: 'Идёт тестирование стратегий — переключатель заблокирован',
+      telegramStartFailed: 'Не удалось запустить Telegram',
+      telegramStopFailed: 'Не удалось остановить Telegram',
+      zapretStartFailed: 'Не удалось запустить Zapret',
+      zapretStopFailed: 'Не удалось остановить Zapret',
+      noActiveProcesses: 'Нет запущенных процессов для перезагрузки',
+      processesRestarted: 'Процессы перезагружены',
+      restartFailed: 'Не удалось перезагрузить процессы'
     },
     settings: {
       title: 'Настройки приложения',

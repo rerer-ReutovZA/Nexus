@@ -1,5 +1,5 @@
-import { useEffect } from 'react'
-import { useLocation, useRoutes } from 'react-router-dom'
+import { useEffect, type CSSProperties } from 'react'
+import { useRoutes } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useTheme } from 'next-themes'
 import './i18n'
@@ -16,11 +16,10 @@ import { attachLogsStore } from '@renderer/store/logs-store'
 import { attachTgwsStore } from '@renderer/store/tgws-store'
 import { attachZapretStore } from '@renderer/store/zapret-store'
 import { attachZapretTestStore } from '@renderer/store/zapret-test-store'
-import mapDark from '@renderer/assets/map_darktheme.svg'
-import mapLight from '@renderer/assets/map_lighttheme.svg'
 
 const App: React.FC = () => {
   const { appConfig } = useAppConfig()
+  const configuredTheme = appConfig?.appTheme
   const {
     appTheme = 'dark',
     customTheme,
@@ -28,13 +27,10 @@ const App: React.FC = () => {
     backgroundImageOpacity = 65,
     backgroundBlur = 48
   } = appConfig || {}
-  const { setTheme, resolvedTheme } = useTheme()
+  const { setTheme } = useTheme()
   const page = useRoutes(routes)
-  const location = useLocation()
-  const isHome = location.pathname === '/' || location.pathname.includes('/home')
-  const mapBg = resolvedTheme === 'dark' ? mapDark : mapLight
-  const mapOpacity = Math.min(100, Math.max(0, backgroundImageOpacity)) / 100
-  const mapBlur = Math.min(96, Math.max(0, backgroundBlur))
+  const ambientOpacity = Math.min(100, Math.max(0, backgroundImageOpacity)) / 100
+  const ambientBlur = Math.min(96, Math.max(0, backgroundBlur))
 
   useSounds()
 
@@ -52,9 +48,10 @@ const App: React.FC = () => {
   }, [])
 
   useEffect(() => {
-    setNativeTheme(appTheme)
-    setTheme(appTheme)
-  }, [appTheme, setTheme])
+    if (!configuredTheme) return
+    void setNativeTheme(configuredTheme)
+    setTheme(configuredTheme)
+  }, [configuredTheme, setTheme])
 
   useEffect(() => {
     applyTheme(customTheme || 'default.css').catch(() => {
@@ -132,12 +129,10 @@ const App: React.FC = () => {
     : ''
 
   return (
-    // Dark = pure black (was #080F16, deep navy). Light = neutral light
-    // gray (was #C5D4F1, periwinkle blue) so light mode also drops the
-    // blue tint and stays consistent with the new monochrome palette.
     <SidebarProvider
-      defaultOpen={false}
-      className={`relative w-full h-screen overflow-hidden bg-background ${
+      defaultOpen
+      style={{ '--sidebar-width': '12rem' } as CSSProperties}
+      className={`nexus-shell relative h-screen w-full overflow-hidden bg-background ${
         enableVibrancy ? 'nexus-glass' : ''
       }`}
     >
@@ -145,13 +140,12 @@ const App: React.FC = () => {
         <style dangerouslySetInnerHTML={{ __html: appConfig.customThemeCss }} />
       )}
       {customThemeObj && <style dangerouslySetInnerHTML={{ __html: dynamicCustomCss }} />}
-      <img
-        src={mapBg}
-        alt=""
-        className="pointer-events-none absolute inset-0 w-full h-full object-cover z-0 transition-[filter,opacity] duration-500"
+      <div
+        aria-hidden="true"
+        className="nexus-ambient"
         style={{
-          opacity: mapOpacity,
-          filter: isHome || mapBlur === 0 ? undefined : `blur(${mapBlur}px)`
+          opacity: ambientOpacity,
+          filter: ambientBlur > 0 ? 'blur(' + ambientBlur + 'px)' : undefined
         }}
       />
       {platform === 'darwin' && (
@@ -160,7 +154,7 @@ const App: React.FC = () => {
         </div>
       )}
       <AppSidebar />
-      <div className="relative z-10 main grow h-full overflow-y-auto">{page}</div>
+      <div className="main relative z-10 h-full min-w-0 grow overflow-y-auto">{page}</div>
       <AppUpdateOverlay />
     </SidebarProvider>
   )

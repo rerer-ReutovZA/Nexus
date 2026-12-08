@@ -113,7 +113,7 @@ export const TrafficChart: React.FC = () => {
     <Card className="bg-card/50 border-stroke overflow-hidden relative">
       <CardContent className="p-0 flex flex-col h-[140px]">
         <div className="absolute top-4 left-4 z-10 flex items-center gap-2">
-          <Activity className={`w-4 h-4 ${isAnyRunning ? 'text-green-500' : 'text-muted-foreground'}`} />
+          <Activity className={`w-4 h-4 ${isAnyRunning ? 'text-success' : 'text-muted-foreground'}`} />
           <span className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
             {isMatrixEnabled ? 'Сетевой поток (Matrix)' : 'Сетевая активность'}
           </span>

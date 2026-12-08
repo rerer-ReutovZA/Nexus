@@ -100,7 +100,11 @@ export function zapretBundleDir(): string {
 }
 
 export function zapretBinaryPath(): string {
-  return path.join(zapretBundleDir(), 'bin', 'winws.exe')
+  const dir = zapretBundleDir()
+  // zapret2 (2.x) ships winws2.exe; classic zapret uses winws.exe.
+  const winws2 = path.join(dir, 'bin', 'winws2.exe')
+  if (existsSync(winws2)) return winws2
+  return path.join(dir, 'bin', 'winws.exe')
 }
 
 export function singboxRuntimeDir(): string {

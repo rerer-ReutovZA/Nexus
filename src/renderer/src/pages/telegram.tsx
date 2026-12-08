@@ -444,7 +444,7 @@ const TelegramPage: React.FC = () => {
         {status.lastError && (
           <Card className="border-red-500/50">
             <CardContent className="pt-4">
-              <p className="text-sm text-red-500">{status.lastError}</p>
+              <p className="text-sm text-destructive">{status.lastError}</p>
               {status.lastError.includes('certifi') && (
                 <Button
                   variant="outline"

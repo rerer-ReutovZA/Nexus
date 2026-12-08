@@ -5,13 +5,9 @@ import { tgwsRuntimeDir } from '../utils/dirs'
 import { getAppConfig, patchAppConfig } from '../config'
 import { loadUpdateCache, saveUpdateCache } from '../utils/update-cache'
 import { startTgws, stopTgws, getTgwsStatus } from './tgws'
+import { fetchLatestRelease, type GithubReleaseInfo } from '../utils/github-release'
 
 const REPO = 'Flowseal/tg-ws-proxy'
-const RELEASES_LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`
-const REQUEST_HEADERS: Record<string, string> = {
-  'User-Agent': 'Nexus-Updater',
-  Accept: 'application/vnd.github+json'
-}
 
 const BUNDLED_TGWS_VERSION = '1.10.0'
 
@@ -25,13 +21,6 @@ export interface TgwsUpdateInfo {
   releaseUrl?: string
   publishedAt?: string
   dismissed?: boolean
-}
-
-interface GhRelease {
-  tag_name?: string
-  name?: string
-  html_url?: string
-  published_at?: string
 }
 
 let cache: { at: number; data: TgwsUpdateInfo } | null = null
@@ -80,18 +69,16 @@ export async function checkTgwsUpdate(force = false): Promise<TgwsUpdateInfo> {
     }
   }
 
-  let release: GhRelease
+  let release: GithubReleaseInfo
   try {
-    const res = await fetch(RELEASES_LATEST_URL, { headers: REQUEST_HEADERS })
-    if (!res.ok) throw new Error('GitHub API ' + res.status)
-    release = (await res.json()) as GhRelease
+    release = await fetchLatestRelease(REPO)
   } catch (e) {
     throw new Error(
       'Не удалось проверить обновления TgWsProxy: ' + (e instanceof Error ? e.message : String(e))
     )
   }
 
-  const latestRaw = release.tag_name ?? release.name ?? ''
+  const latestRaw = release.tag ?? ''
   const latest = latestRaw.replace(/^v/i, '').trim() || undefined
 
   // Flowseal distributes its Windows build as a GUI tray application. Nexus
@@ -101,8 +88,8 @@ export async function checkTgwsUpdate(force = false): Promise<TgwsUpdateInfo> {
     installed,
     latest,
     hasUpdate: false,
-    releaseUrl: release.html_url,
-    publishedAt: release.published_at,
+    releaseUrl: release.htmlUrl,
+    publishedAt: release.publishedAt,
     dismissed: false
   }
 

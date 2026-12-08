@@ -357,7 +357,7 @@ const ZapretIpListCard: React.FC<Props> = ({ disabled = false, disabledReason })
                     variant="ghost"
                     onClick={() => { void clearAll() }}
                     disabled={disabled || busy || snapshot.total === 0}
-                    className="text-red-400 hover:text-red-300"
+                    className="text-destructive hover:underline"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Очистить

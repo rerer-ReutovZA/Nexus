@@ -5,14 +5,10 @@ import { app } from 'electron'
 import { dataDir } from '../utils/dirs'
 import { getAppConfig, patchAppConfig } from '../config'
 import { loadUpdateCache, saveUpdateCache } from '../utils/update-cache'
+import { fetchLatestRelease, type GithubReleaseInfo } from '../utils/github-release'
 import { mainWindow } from '../index'
 
 const REPO = 'rerer-ReutovZA/Nexus'
-const RELEASES_LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`
-const REQUEST_HEADERS: Record<string, string> = {
-  'User-Agent': 'Nexus-Updater',
-  Accept: 'application/vnd.github+json'
-}
 
 export const UPGRADE_MARKER_NAME = '.nexus-upgrade'
 
@@ -28,22 +24,6 @@ export interface AppUpdateInfo {
   releaseNotes?: string
   publishedAt?: string
   dismissed?: boolean
-}
-
-interface GhAsset {
-  name: string
-  browser_download_url: string
-  size: number
-}
-interface GhRelease {
-  tag_name?: string
-  name?: string
-  html_url?: string
-  published_at?: string
-  body?: string
-  draft?: boolean
-  prerelease?: boolean
-  assets?: GhAsset[]
 }
 
 let cache: { at: number; data: AppUpdateInfo } | null = null
@@ -110,11 +90,9 @@ export async function checkAppUpdate(force = false): Promise<AppUpdateInfo> {
     }
   }
 
-  let release: GhRelease
+  let release: GithubReleaseInfo
   try {
-    const res = await fetch(RELEASES_LATEST_URL, { headers: REQUEST_HEADERS })
-    if (!res.ok) throw new Error(`GitHub API ${res.status}`)
-    release = (await res.json()) as GhRelease
+    release = await fetchLatestRelease(REPO)
   } catch (e) {
     throw new Error(
       `Не удалось проверить обновления Nexus: ${e instanceof Error ? e.message : String(e)}`
@@ -128,10 +106,10 @@ export async function checkAppUpdate(force = false): Promise<AppUpdateInfo> {
     return info
   }
 
-  const tag = release.tag_name?.trim() || undefined
-  const latest = parseVersion(tag) || parseVersion(release.name) || undefined
+  const tag = release.tag?.trim() || undefined
+  const latest = parseVersion(tag) || undefined
 
-  const assets = release.assets ?? []
+  const assets = release.assets
   const installerAsset =
     assets.find((a) => /^Nexus_x64\.exe$/i.test(a.name)) ??
     assets.find((a) => /^Nexus.*\.exe$/i.test(a.name) && !/portable/i.test(a.name))
@@ -144,11 +122,11 @@ export async function checkAppUpdate(force = false): Promise<AppUpdateInfo> {
     hasUpdate,
     tag,
     assetName: installerAsset?.name,
-    assetUrl: installerAsset?.browser_download_url,
+    assetUrl: installerAsset?.url,
     assetSize: installerAsset?.size,
-    releaseUrl: release.html_url,
+    releaseUrl: release.htmlUrl,
     releaseNotes: release.body?.trim() || undefined,
-    publishedAt: release.published_at,
+    publishedAt: release.publishedAt,
     dismissed: !!tag && dismissedTag === tag
   }
 
@@ -197,7 +175,7 @@ export async function installAppUpdate(
   }
 
   const res = await fetch(assetUrl, {
-    headers: { 'User-Agent': REQUEST_HEADERS['User-Agent'] }
+    headers: { 'User-Agent': 'Nexus-Updater' }
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 
